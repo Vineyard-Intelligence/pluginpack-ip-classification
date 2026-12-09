@@ -33,8 +33,30 @@ const SNAPSHOT = DATASET?.generated_at ?? "unknown";
 // c2_family holds the lowercase label; the Tool/Malware node keeps the proper name.
 const FAMILY_BY_LABEL = new Map((DATASET?.c2Families ?? []).map((f) => [f.label ?? f.name, f]));
 
-// The buckets this version can write. Keep in step with the branches in `attributeIp`.
-const KNOWN_BUCKETS = new Set(["scanners", "c2", "bots", "anonymizer", "bogon", "exposure"]);
+// Bucket names from before the 2026-12-09 rename, still read while a data copy may carry them.
+const BUCKET_ALIASES = { scanners: "scanner", bots: "crawler", exposure: "offensive_agent" };
+
+// A bucket is stored even when there is no row here: one field named after the bucket, its source,
+// its days and the bucket as a tag. That is what lets the data add a category without a release of
+// this pack. A row exists only to do more than store it.
+//   field   node property        (default: the bucket name)
+//   names   "tag" or "display"   (default: display — the source's own title, else the tag)
+//   window  window prefix        (default: the field)
+//   source  source property      (default: `${field}_source`)
+const CATEGORY_SPEC = {
+  // The tag is the family key and the display name is the Tool/Malware node's name.
+  c2: { field: "c2_family", names: "tag", window: "c2", source: "c2_source" },
+  // Stored generically; the Tool link after the loop is the only extra.
+  offensive_agent: {},
+};
+
+// A bucket named after a property this pack already writes would overwrite it, so those are
+// qualified: the field becomes `<bucket>_category`.
+const RESERVED_FIELDS = new Set(["tags", "organization", "ip_scope", "ip_address", "name"]);
+
+// Tag order for the node's `tags` array. Unknown buckets follow, alphabetically, so a new category
+// does not reshuffle the ones already there.
+const CATEGORY_ORDER = ["scanner", "crawler", "anonymizer", "c2", "offensive_agent"];
 
 // ---------------------------------------------------------------------------------------------
 // Parsing
@@ -156,7 +178,7 @@ async function loadState(ctx) {
 }
 
 async function loadStateUncached(ctx) {
-  const state = { index: null, shards: new Map(), fetched: 0, failed: 0, unknownBuckets: [] };
+  const state = { index: null, shards: new Map(), fetched: 0, failed: 0 };
   if (!ctx.net?.fetch) return state;
   try {
     const res = await ctx.net.fetch(`${SHARD_BASE}/index.json`);
@@ -165,12 +187,6 @@ async function loadStateUncached(ctx) {
   } catch {
     state.index = null;
   }
-  // A bucket is the data's side of the contract: a new tag inside one needs nothing from this file,
-  // a new bucket needs a version that knows what to write for it. Silence is the one wrong answer —
-  // an analyst would be told "no list names it" about an address a list does name.
-  state.unknownBuckets = [...new Set(Object.values(state.index?.sources ?? {}).map((s) => s.bucket))]
-    .filter((b) => b && !KNOWN_BUCKETS.has(b))
-    .sort();
   return state;
 }
 
@@ -303,17 +319,17 @@ async function attributeC2(ctx, node, names, url, windows) {
   return { count: names.length, names };
 }
 
-/** "oa_artex" → "ARTEX": the tracker's own name from index.json, else the slug. */
-const agentName = (state, tag) => state.index?.sources?.[tag]?.name ?? tag.replace(/^oa_/, "");
+/** "artex" → "ARTEX": the source's own title from index.json, else the tag itself. */
+const displayName = (state, tag) => state.index?.sources?.[tag]?.name ?? tag;
 
 /**
  * Exposed agent consoles on this IP: one Tool node per agent, linked "runs". The days stay on the
- * IP (`exposed_agent_first_seen`/`last_seen`); a Tool node is shared by every address that ran it,
+ * IP (`offensive_agent_first_seen`/`last_seen`); a Tool node is shared by every address that ran it,
  * so writing one address's window onto it would make whichever ran last the truth.
  */
 async function attributeAgents(ctx, node, tags, state, url) {
   if (!tags.length) return { count: 0, names: [] };
-  const names = tags.map((tag) => agentName(state, tag));
+  const names = tags.map((tag) => displayName(state, tag));
   for (const name of names) {
     const tool = await ctx.graph.createNode({
       type: "threat.tool",
@@ -346,7 +362,8 @@ async function attributeIp(ctx, node, ip) {
   if (shard) {
     for (const pos of matchInt(shard, ip)) {
       const tag = shard.names[shard.ids[pos]];
-      const bucket = state.index?.sources?.[tag]?.bucket;
+      const raw = state.index?.sources?.[tag]?.bucket;
+      const bucket = raw && (BUCKET_ALIASES[raw] ?? raw);
       if (!bucket) continue;
       const prev = matched.get(tag);
       if (!prev || shard.lasts[pos] >= prev.last) {
@@ -413,48 +430,36 @@ async function attributeIp(ctx, node, ip) {
   // names. Writing it made the data lopsided — every plain address carried `ip_scope: public` +
   // `is_bogon: false`, so a node's shape said "classified" when nothing had been found. The scope
   // is only recorded when it says something: special-use space, or an unallocated block.
-  const scopeLabel = buckets.get("bogon") ? "unallocated" : scope;
+  const scopeLabel = buckets.has("bogon") ? "unallocated" : scope;
   if (scopeLabel !== "public") patch.ip_scope = scopeLabel;
-  if (buckets.get("scanners")) {
-    patch.scanner = buckets.get("scanners").join(", ");
-    patch.scanner_source = feeds("scanners");
-    writeWindow("scanner", span("scanners"));
-    if (!node.data?.organization) patch.organization = buckets.get("scanners")[0];
-    tags.push("scanner");
-  }
-  if (buckets.get("bots")) {
-    patch.crawler = buckets.get("bots").join(", ");
-    patch.crawler_source = feeds("bots");
-    writeWindow("crawler", span("bots"));
-    tags.push("crawler");
-  }
-  if (buckets.get("anonymizer")) {
-    patch.anonymizer = buckets.get("anonymizer").join(", ");
-    patch.anonymizer_source = feeds("anonymizer");
-    writeWindow("anonymizer", span("anonymizer"));
-    tags.push("anonymizer");
-  }
-  if (buckets.get("c2")) {
-    tags.push("c2");
-    writeWindow("c2", span("c2"));
-  }
-  if (buckets.get("exposure")) {
-    // The tag is `oa_artex`, the title is ARTEX: index.json carries the tracker's own name so this
-    // pack does not keep a copy of a list that grows. Without one, the slug is still readable.
-    patch.exposed_agent = (buckets.get("exposure") ?? []).map((tag) => agentName(state, tag)).join(", ");
-    patch.exposed_agent_source = feeds("exposure");
-    writeWindow("exposed_agent", span("exposure"));
-    tags.push("exposed_agent");
+
+  // Every bucket is stored. One this pack has no CATEGORY_SPEC row for still becomes a field named
+  // after the bucket, with its source and days, so the data can add a category without a release
+  // here; the row only changes how a known one is written.
+  const rank = (bucket) => {
+    const i = CATEGORY_ORDER.indexOf(bucket);
+    return i < 0 ? CATEGORY_ORDER.length : i;
+  };
+  const stored = [...buckets.keys()]
+    .filter((bucket) => bucket !== "bogon")
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const generic = [];
+  for (const bucket of stored) {
+    const spec = CATEGORY_SPEC[bucket] ?? {};
+    const field = spec.field ?? (RESERVED_FIELDS.has(bucket) ? `${bucket}_category` : bucket);
+    const names = (buckets.get(bucket) ?? []).map((tag) => (spec.names === "tag" ? tag : displayName(state, tag)));
+    patch[field] = names.join(", ");
+    patch[spec.source ?? `${field}_source`] = feeds(bucket);
+    if (spec.window !== null) writeWindow(spec.window ?? field, span(bucket));
+    tags.push(spec.tag ?? bucket);
+    if (!CATEGORY_SPEC[bucket]) generic.push(bucket);
   }
   if (patch.ip_scope) tags.push("bogon");
   if (tags.length) patch.tags = tags;
 
-  // A match this version has no field for is not "not found": it is data from a newer index.
-  const unknown = [...buckets.keys()].filter((bucket) => !KNOWN_BUCKETS.has(bucket));
-
   // Nothing found and nothing to say about the address: leave the node untouched rather than
   // stamping it with an empty verdict.
-  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, unknown };
+  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, generic };
   await ctx.graph.updateNode(node.id, patch);
 
   const c2Names = buckets.get("c2") ?? [];
@@ -470,49 +475,32 @@ async function attributeIp(ctx, node, ip) {
   const c2 = await attributeC2(ctx, node, c2Names, feeds("c2"), c2Windows);
   if (c2.count) patch.c2_family = c2.names.join(", ");
 
-  const agents = await attributeAgents(ctx, node, buckets.get("exposure") ?? [], state, feeds("exposure"));
+  const agents = await attributeAgents(ctx, node, buckets.get("offensive_agent") ?? [], state, feeds("offensive_agent"));
 
   // `wrote` is set only where the update actually happened: the early return above leaves the node
   // alone, and the summary counts what changed, not what was looked at.
-  return { patch, wrote: true, ...c2, agents };
+  return { patch, wrote: true, ...c2, agents, generic };
 }
 
 /** One line per address, for the task summary. */
 function describe(address, result) {
   const { patch, agents, ...c2 } = result;
-  const parts = [
-    patch.ip_scope && `scope=${patch.ip_scope}`,
-    patch.scanner && `scanner=${patch.scanner}`,
-    patch.crawler && `crawler=${patch.crawler}`,
-    patch.anonymizer && `anonymizer=${patch.anonymizer}`,
-    patch.exposed_agent && `exposed_agent=${patch.exposed_agent}`,
-  ].filter(Boolean);
-  const suffix = c2.count ? ` · c2=${c2.names.join(", ")} (${c2.count} node(s) linked)` : "";
-  const agentSuffix = agents?.count
-    ? ` · agent=${agents.names.join(", ")} (${agents.count} tool node(s) linked)`
-    : "";
-  if (!parts.length && !c2.count && !agents?.count) {
-    // "public, no list names it" would be false when the only match is a bucket this version does
-    // not know: the list exists, this pack cannot say what it means yet.
-    return result.unknown?.length
-      ? `${address}: only in ${result.unknown.join(", ")}`
-      : `${address}: public, no list names it`;
-  }
-  return `${address}: ${parts.join(" · ")}${suffix}${agentSuffix}`;
+  const label = (field) => (field === "c2_family" ? "c2" : field === "ip_scope" ? "scope" : field);
+  const linked = { c2_family: c2.count, offensive_agent: agents?.count };
+  const parts = Object.entries(patch)
+    .filter(([field]) => field !== "tags" && field !== "organization")
+    .filter(([field]) => !/_(source|first_seen|last_seen)$/.test(field))
+    .map(([field, value]) => `${label(field)}=${value}${linked[field] ? ` (${linked[field]} node(s) linked)` : ""}`);
+  if (!parts.length) return `${address}: public, no list names it`;
+  return `${address}: ${parts.join(" · ")}`;
 }
 
 function liveNote(state) {
   // Nothing about shards: how the data is fetched is not the analyst's concern. Only a real
-  // problem — no data at all, a lookup that failed, or a category this version cannot write — is
-  // worth saying out loud. The last one is a data change the analyst can act on: update the pack.
+  // problem — no data at all, or a lookup that failed — is worth saying out loud. A category this
+  // pack has no handling for is not a problem: it was stored, and `run` says which ones.
   if (!state.index) return " · address data unavailable (no network access?)";
-  const bits = [];
-  if (state.failed) bits.push("some address data could not be read");
-  if (state.unknownBuckets?.length)
-    bits.push(
-      `the index has a category this pack version does not classify (${state.unknownBuckets.join(", ")}) — update the pack`,
-    );
-  return bits.length ? ` · ${bits.join(" · ")}` : "";
+  return state.failed ? " · some address data could not be read" : "";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -524,9 +512,9 @@ const lookupPlugin = definePlugin({
     identifier: "run.vineyard.plugins.ip_classification",
     content_type: "vineyard:plugin",
     name: "IP Classification",
-    version: "1.3.1",
+    version: "2.0.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), exposed offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), or non-routable space. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), or non-routable space. Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -573,7 +561,7 @@ const lookupPlugin = definePlugin({
     let untouched = 0;
     let families = 0;
     let consoles = 0;
-    let unclassified = 0;
+    const generic = new Set();
     const skipped = [];
     let single = null;
 
@@ -592,12 +580,10 @@ const lookupPlugin = definePlugin({
       }
       const result = await attributeIp(ctx, node, ip);
       if (result.wrote) attributed++;
-      else {
-        untouched++;
-        if (result.unknown?.length) unclassified++;
-      }
+      else untouched++;
       families += result.count;
       consoles += result.agents?.count ?? 0;
+      for (const bucket of result.generic ?? []) generic.add(bucket);
       single = describe(nodeIp(node), result);
       ctx.progress?.set?.({
         percent: Math.round(((attributed + skipped.length) / selection.length) * 100),
@@ -605,10 +591,12 @@ const lookupPlugin = definePlugin({
       });
     }
 
-    const quiet = untouched - unclassified;
+    if (generic.size)
+      ctx.progress?.log?.(
+        `no special handling for ${[...generic].sort().join(", ")}; stored as field(s) of that name`,
+      );
     const reasons = [
-      quiet ? `${quiet} public and not in any list` : "",
-      unclassified ? `${unclassified} only in a category this pack version does not classify` : "",
+      untouched ? `${untouched} public and not in any list` : "",
       skipped.length ? `skipped ${skipped.length}: ${[...new Set(skipped)].join("; ")}` : "",
     ].filter(Boolean);
     const note = reasons.length ? ` (${reasons.join("; ")})` : "";
@@ -619,8 +607,8 @@ const lookupPlugin = definePlugin({
     return {
       summary:
         `${head}${attributed > 1 && families ? ` · ${families} C2 match(es)` : ""}` +
-        `${attributed > 1 && consoles ? ` · ${consoles} exposed agent(s)` : ""}${note}${liveNote(state)}`,
-      counts: { attributed, c2_families: families, exposed_agents: consoles },
+        `${attributed > 1 && consoles ? ` · ${consoles} offensive agent(s)` : ""}${note}${liveNote(state)}`,
+      counts: { attributed, c2_families: families, offensive_agents: consoles },
     };
   },
 });
@@ -638,8 +626,8 @@ const PACK_PAGE = [
   "- A value records that a published list named the address during the dates given; check the claim against the list in `*_source`.",
   "- VPN values end in `_entry`: providers publish their connection endpoints, not their egress addresses. For every anonymizer value, the address is not the person.",
   "- A public address no list names is left untouched: absence from these lists, not a verdict.",
-  "- An exposed agent console is a fingerprint on an address scanned about once a week, not a live check: `exposed_agent_last_seen` is the last day it was seen there. The Tool node it links to is the agent, not the operator.",
-  "- A category this version does not know is reported in the run, never written as a guess: update the pack to classify it.",
+  "- An exposed agent console is a fingerprint on an address scanned about once a week, not a live check: `offensive_agent_last_seen` is the last day it was seen there. The Tool node it links to is the agent, not the operator.",
+  "**Categories:** the data says which bucket a tag belongs to. A bucket this pack has no special handling for is still stored — a field of that name, its `_source`, its `_first_seen`/`_last_seen` and the category tag — so a category added to the data arrives without a release here. A row in this pack's table is only needed to do more than store it: a linked Tool node, a scope.",
   "",
   "**Data and licences:** ip-observation-history (https://github.com/Vineyard-Intelligence/ip-observation-history), which collects OpenFilters internet-scanners, HL-SOC C2-Tracker, FireHOL, Team Cymru and vendors' own crawler and VPN ranges, and imports the exposed-agent history from offensive.agency, data by ONYPHE under CC BY 4.0; its README lists every source.",
   "",
@@ -650,7 +638,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "1.4.1",
+  version: "2.0.0",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,

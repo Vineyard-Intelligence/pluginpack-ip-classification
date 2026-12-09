@@ -14,16 +14,16 @@ const plugin = pack.plugins[0];
 const BASE = "https://raw.githubusercontent.com/Vineyard-Intelligence/ip-observation-history/main";
 
 const SOURCES = {
-  shodan: { source: "https://example.test/shodan_v4.txt", bucket: "scanners" },
+  shodan: { source: "https://example.test/shodan_v4.txt", bucket: "scanner" },
   cobalt_strike: { source: "https://example.test/Cobalt Strike C2 IPs.txt", bucket: "c2" },
   remcos: { source: "https://example.test/Remcos IPs.txt", bucket: "c2" },
-  googlebot: { source: "https://example.test/googlebot.json", bucket: "bots" },
+  googlebot: { source: "https://example.test/googlebot.json", bucket: "crawler" },
   nordvpn_entry: { source: "https://example.test/servers", bucket: "anonymizer" },
   unallocated_bogon: { source: "https://example.test/fullbogons.txt", bucket: "bogon" },
-  // The exposure tags carry the tracker's display name; one has none, to test the fallback.
-  oa_artex: { source: "https://example.test/agents/artex", bucket: "exposure", name: "ARTEX" },
-  oa_nameless: { source: "https://example.test/agents/nameless", bucket: "exposure" },
-  oa_viper: { source: "https://example.test/agents/viper", bucket: "exposure", name: "Viper" },
+  // The agent tags carry the tracker's display name; one has none, to test the fallback.
+  artex: { source: "https://example.test/agents/artex", bucket: "offensive_agent", name: "ARTEX" },
+  nameless: { source: "https://example.test/agents/nameless", bucket: "offensive_agent" },
+  viper_agent: { source: "https://example.test/agents/viper", bucket: "offensive_agent", name: "Viper" },
   viper: { source: "https://example.test/Viper%20C2%20IPs.txt", bucket: "c2" },
 };
 
@@ -52,11 +52,11 @@ const SHARDS = {
     "223.0.0.0/8": [["unallocated_bogon", null, null, OBSERVED, null, OBSERVED]],
   },
   "005": {
-    "5.9.9.1": [["oa_artex", null, null, null, 1792800000, 1794960000]],
-    "5.9.9.2": [["oa_nameless", null, null, null, 1792800000, 1794960000]],
+    "5.9.9.1": [["artex", null, null, null, 1792800000, 1794960000]],
+    "5.9.9.2": [["nameless", null, null, null, 1792800000, 1794960000]],
     "5.9.9.3": [
       ["viper", "aaaa1111", "bbbb2222", null, 1792800000, 1794960000],
-      ["oa_viper", null, null, null, 1792800000, 1794960000],
+      ["viper_agent", null, null, null, 1792800000, 1794960000],
     ],
   },
 };
@@ -281,33 +281,33 @@ test("selection: a RAT family becomes a Malware node, not a Tool", async () => {
   assert.equal(ctx.mock.createdNodes.some((n) => n.type === "threat.tool"), false);
 });
 
-test("selection: an exposed agent console links a Tool node, named as the tracker names it", async () => {
+test("selection: an agent console links a Tool node, named as the source names it", async () => {
   const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.1")] });
   const res = await plugin.run(ctx);
   const tool = ctx.mock.createdNodes.find((n) => n.type === "threat.tool");
-  // The tag is oa_artex; the node is ARTEX. `tool_type` is left out: the typepack's enum has no
-  // value for an autonomous agent console, and inventing "recon" would be a claim, not a fact.
+  // The tag is artex; the node is ARTEX. `tool_type` is left out: the typepack's enum has no value
+  // for an autonomous agent console, and inventing "recon" would be a claim, not a fact.
   assert.equal(tool.data.name, "ARTEX");
   assert.equal(tool.data.tool_type, undefined);
   assert.equal(ctx.mock.createdEdges.length, 1);
   assert.equal(ctx.mock.createdEdges[0].label, "runs");
-  assert.equal(patched(ctx).exposed_agent, "ARTEX");
-  assert.equal(patched(ctx).exposed_agent_source, SOURCES.oa_artex.source);
-  assert.equal(patched(ctx).exposed_agent_first_seen, "2026-10-24T00:00:00.000Z");
-  assert.equal(patched(ctx).exposed_agent_last_seen, "2026-11-18T00:00:00.000Z");
-  assert.deepEqual(patched(ctx).tags, ["exposed_agent"]);
+  assert.equal(patched(ctx).offensive_agent, "ARTEX");
+  assert.equal(patched(ctx).offensive_agent_source, SOURCES.artex.source);
+  assert.equal(patched(ctx).offensive_agent_first_seen, "2026-10-24T00:00:00.000Z");
+  assert.equal(patched(ctx).offensive_agent_last_seen, "2026-11-18T00:00:00.000Z");
+  assert.deepEqual(patched(ctx).tags, ["offensive_agent"]);
   // An agent console is not a C2: nothing on the node or the edges may say it is.
   assert.equal(patched(ctx).c2_family, undefined);
   assert.equal(patched(ctx).c2_source, undefined);
-  assert.match(res.summary, /exposed_agent=ARTEX/);
+  assert.match(res.summary, /offensive_agent=ARTEX/);
 });
 
-test("selection: an exposure tag with no name in the index falls back to its slug", async () => {
+test("selection: an agent tag with no name in the index falls back to the tag", async () => {
   const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.2")] });
   await plugin.run(ctx);
   const tool = ctx.mock.createdNodes.find((n) => n.type === "threat.tool");
   assert.equal(tool.data.name, "nameless");
-  assert.equal(patched(ctx).exposed_agent, "nameless");
+  assert.equal(patched(ctx).offensive_agent, "nameless");
 });
 
 test("selection: the agent Viper and the C2 Viper name the same Tool node", async () => {
@@ -318,15 +318,15 @@ test("selection: the agent Viper and the C2 Viper name the same Tool node", asyn
   const tools = ctx.mock.createdNodes.filter((n) => n.type === "threat.tool");
   assert.deepEqual(tools.map((t) => t.data.name), ["Viper", "Viper"]);
   assert.deepEqual(ctx.mock.createdEdges.map((e) => e.label).sort(), ["runs", "used as C2"]);
-  assert.equal(patched(ctx).exposed_agent, "Viper");
+  assert.equal(patched(ctx).offensive_agent, "Viper");
   assert.equal(patched(ctx).c2_family, "viper");
-  assert.deepEqual(patched(ctx).tags, ["c2", "exposed_agent"]);
+  assert.deepEqual(patched(ctx).tags, ["c2", "offensive_agent"]);
 });
 
-test("an index category this version does not know is reported, not ignored", async () => {
-  // The data side adds buckets without asking the client. A tag in a known bucket needs nothing
-  // here; a new bucket needs a version that knows its field, and until then the analyst must not be
-  // told "no list names it" about an address a list does name.
+test("a bucket this pack has no handling for is stored as a field, not dropped", async () => {
+  // The data side adds categories without asking the client. A tag in a known bucket needs nothing
+  // here; a new bucket needs nothing either — it becomes a field of that name, with its source and
+  // days, and the bucket as a tag. Only doing more than storing it needs the table.
   const index = {
     ...INDEX,
     sources: { ...SOURCES, mystery: { source: "https://example.test/mystery.txt", bucket: "mystery" } },
@@ -337,23 +337,30 @@ test("an index category this version does not know is reported, not ignored", as
   };
   const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.4")], index, shards });
   const res = await plugin.run(ctx);
-  assert.equal(ctx.mock.updates.get("a"), undefined, "an unknown bucket must not write a guess");
-  assert.equal(ctx.mock.createdNodes.length, 0);
-  assert.match(res.summary, /only in mystery/);
-  assert.match(res.summary, /does not classify/);
-  assert.match(res.summary, /update the pack/);
+  assert.equal(patched(ctx).mystery, "mystery");
+  assert.equal(patched(ctx).mystery_source, "https://example.test/mystery.txt");
+  assert.equal(patched(ctx).mystery_first_seen, "2026-10-24T00:00:00.000Z");
+  assert.deepEqual(patched(ctx).tags, ["mystery"]);
+  assert.equal(ctx.mock.createdNodes.length, 0, "a stored category links no node");
+  assert.match(res.summary, /mystery=mystery/);
 });
 
-test("an unknown bucket is reported even when the address also matches a known one", async () => {
+test("a stored category sits beside the ones this pack knows", async () => {
   const index = {
     ...INDEX,
     sources: { ...SOURCES, mystery: { source: "https://example.test/mystery.txt", bucket: "mystery" } },
   };
-  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "2.59.22.234")], index });
+  const shards = {
+    ...SHARDS,
+    "002": { ...SHARDS["002"], "2.59.22.234": [["shodan", null, null, OBSERVED, null, OBSERVED], ["mystery", null, null, null, 1792800000, 1794960000]] },
+  };
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "2.59.22.234")], index, shards });
   const res = await plugin.run(ctx);
-  assert.equal(patched(ctx).scanner, "shodan", "the known bucket is still written");
-  assert.match(res.summary, /mystery/);
-  assert.match(res.summary, /update the pack/);
+  assert.equal(patched(ctx).scanner, "shodan");
+  assert.equal(patched(ctx).mystery, "mystery");
+  assert.deepEqual(patched(ctx).tags, ["scanner", "mystery"]);
+  assert.match(res.summary, /scanner=shodan/);
+  assert.match(res.summary, /mystery=mystery/);
 });
 
 test("selection: crawler and anonymizer land in their own fields", async () => {
