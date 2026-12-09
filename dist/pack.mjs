@@ -519,19 +519,18 @@ async function attributeIp(ctx, node, ip) {
   if (patch.ip_scope) tags.push("bogon");
   if (tags.length) patch.tags = tags;
 
-  // Whose network it is, is a fact rather than a list claim: it goes on every public address, even
-  // one no list names. It does not make the address classified — `listed` says whether a list did.
-  const listed = buckets.size > 0 || "ip_scope" in patch;
+  // Nothing found and nothing to say about the address: leave the node untouched rather than
+  // stamping it with an empty verdict.
+  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, generic };
+
+  // Only an address a list already named gets its network: identifying an address no list names is
+  // the AS-lookup plugin's job, and the layer carries only the ranges this dataset tracks.
   const asn = scope === "public" ? await asnFor(ctx, state, ip) : null;
   if (asn) {
     patch.asn = `AS${asn.asn}`;
     if (asn.country) patch.as_country = asn.country;
     if (asn.org) patch.as_org = asn.org;
   }
-
-  // Nothing found and nothing to say about the address: leave the node untouched rather than
-  // stamping it with an empty verdict.
-  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, generic, listed: false };
   await ctx.graph.updateNode(node.id, patch);
 
   const c2Names = buckets.get("c2") ?? [];
@@ -551,7 +550,7 @@ async function attributeIp(ctx, node, ip) {
 
   // `wrote` is set only where the update actually happened: the early return above leaves the node
   // alone, and the summary counts what changed, not what was looked at.
-  return { patch, wrote: true, ...c2, agents, generic, listed };
+  return { patch, wrote: true, ...c2, agents, generic };
 }
 
 /** One line per address, for the task summary. */
@@ -586,7 +585,7 @@ const lookupPlugin = definePlugin({
     name: "IP Classification",
     version: "2.0.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, non-routable space, and the origin network (ASN, organization, country) of every public address. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, non-routable space, and the origin network (ASN, organization, country) of a listed address. Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -651,7 +650,7 @@ const lookupPlugin = definePlugin({
         continue;
       }
       const result = await attributeIp(ctx, node, ip);
-      if (result.listed) attributed++;
+      if (result.wrote) attributed++;
       else untouched++;
       families += result.count;
       consoles += result.agents?.count ?? 0;
@@ -711,7 +710,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.3.1",
+  version: "2.4.0",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,

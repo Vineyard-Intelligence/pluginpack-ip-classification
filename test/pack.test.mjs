@@ -224,18 +224,32 @@ test("scope carries no source field", async () => {
   assert.equal("ip_scope_source" in patched(ctx), false);
 });
 
-test("selection: the ASN layer gives an address its network, even when no list names it", async () => {
+test("selection: a listed address gets its network from the ASN layer", async () => {
   const asn = {
-    "008": { b: OBSERVED, r: [[134744064, 134744319, 15169]], o: { 15169: ["US", "Google LLC"] } },
+    "002": { r: [[37421056, 37486591, 4766]], o: { 4766: ["KR", "Korea Telecom"] } },
   };
-  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "8.8.8.8")], asn });
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "2.59.22.234")], asn });
   const res = await plugin.run(ctx);
-  assert.equal(patched(ctx).asn, "AS15169");
-  assert.equal(patched(ctx).as_country, "US");
-  assert.equal(patched(ctx).as_org, "Google LLC");
-  assert.match(res.summary, /asn=AS15169/);
-  // The network is context, not a classification: no list named it.
-  assert.match(res.summary, /1 public and not in any list/);
+  assert.equal(patched(ctx).scanner, "shodan");
+  assert.equal(patched(ctx).asn, "AS4766");
+  assert.equal(patched(ctx).as_country, "KR");
+  assert.equal(patched(ctx).as_org, "Korea Telecom");
+  assert.match(res.summary, /scanner=shodan/);
+  assert.match(res.summary, /asn=AS4766/);
+});
+
+test("selection: an address no list names is left untouched, and its ASN is not read", async () => {
+  // Identifying an address no list names is the AS-lookup plugin's job; this one only enriches what
+  // it already classified.
+  const asn = {
+    "008": { r: [[134744064, 134744319, 15169]], o: { 15169: ["US", "Google LLC"] } },
+  };
+  const calls = [];
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "8.8.8.8")], asn, calls });
+  const res = await plugin.run(ctx);
+  assert.equal(patched(ctx), undefined);
+  assert.equal(calls.some((u) => u.includes("/asn/")), false);
+  assert.match(res.summary, /public, no list names it/);
 });
 
 test("selection: a public address no list names is left untouched", async () => {
