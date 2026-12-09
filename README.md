@@ -15,18 +15,21 @@ their own crawler or VPN ranges.
 | Field | Values |
 |---|---|
 | `ip_scope` | `private`, `loopback`, `cgnat`, `link_local`, `multicast`, `reserved`, `documentation`, `benchmark`, `unallocated` — omitted for ordinary public addresses, which have nothing to report |
-| `scanner` | `shodan` `censys` `tenable` `binaryedge` … (22) |
-| `crawler` | `googlebot` `bingbot` `applebot` `gptbot` `claudebot` … |
-| `anonymizer` | `nordvpn_entry` `mullvad_entry` … `tor_exit_node` `socks_proxy` `icloud_private_relay` |
+| `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
+| `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
+| `anonymizer` | `NordVPN` `Mullvad` … `Tor exit node` `SOCKS proxy` `iCloud Private Relay` (14) |
 | `c2_family` | `cobalt_strike` `sliver` `remcos` … (36) |
 | `offensive_agent` | `ARTEX` `CyberStrikeAI` `PentAGI` … (35) |
 | `tags` | `scanner` `c2` `crawler` `anonymizer` `bogon` `offensive_agent` |
 | `scanner_source`, `crawler_source`, `anonymizer_source`, `c2_source`, `offensive_agent_source` | the feed each value came from, pinned to the commit it was read at |
 | `scanner_` / `crawler_` / `anonymizer_` / `c2_` / `offensive_agent_` + `first_seen`, `last_seen` | when the feed first and last listed the address (ISO 8601) |
 
-Every value is `snake_case`. VPN providers publish their **connection endpoints**, not their egress
-addresses, so those values carry `_entry`. A C2 hit creates a Tool or Malware node and links it with a
-`used as C2` edge; an exposed agent console creates a Tool node linked `runs`.
+`scanner`, `crawler` and `anonymizer` hold the source's own title (`Shodan`, `NordVPN`); the tag
+behind it is the `*_source` URL. `c2_family` keeps the tag (`cobalt_strike`) because the C2 table is
+keyed by it. VPN providers publish their **connection endpoints**, not their egress addresses: the
+provider's own API lists entry points, while `pia_ranges` and `protonvpn_ranges` are provider-owned
+networks. A C2 hit creates a Tool or Malware node and links it with a `used as C2` edge; an exposed
+agent console creates a Tool node linked `runs`.
 
 ## Build
 
@@ -37,5 +40,5 @@ npm run serve         # dev server on 8787
 ```
 
 The bundle is about 30 KiB — no address data is in this repository at all. `src/dataset.json` is the
-hand-maintained C2 family table. A run reads `index.json` (16 KiB, once) plus one shard per distinct
+hand-maintained C2 family table. A run reads `index.json` (19 KiB, once) plus one shard per distinct
 /8 (about 2 KiB). **IPv4 only.**
