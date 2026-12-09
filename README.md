@@ -15,7 +15,7 @@ their own crawler or VPN ranges.
 | Field | Values |
 |---|---|
 | `ip_scope` | `private`, `loopback`, `cgnat`, `link_local`, `multicast`, `reserved`, `documentation`, `benchmark`, `unallocated` — omitted for ordinary public addresses, which have nothing to report |
-| `isp` | `KT` `SK` `LG U+` — the Korean carrier whose announced space contains the address (ownership, not behaviour) |
+| `isp` | `Mobile Carrier (KT)` `Mobile Carrier (SKT)` `Mobile Carrier (LGU+)` — the Korean carrier whose announced space contains the address (ownership, not behaviour) |
 | `shared_runner` | `GitHub Actions` `GitHub Codespaces` — shared CI space: any workflow runs on one, so the address is not the actor's own |
 | `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
 | `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
