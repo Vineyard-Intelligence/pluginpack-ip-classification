@@ -20,7 +20,7 @@ their own crawler or VPN ranges.
 | `asn` / `as_org` / `as_country` | the origin network of the address: `AS4766`, `Korea Telecom`, `KR` — written only when a list already names the address |
 | `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
 | `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
-| `anonymizer` | `NordVPN` `Mullvad` … `Tor exit node` `SOCKS proxy` `iCloud Private Relay` (14) |
+| `anonymizer` | `NordVPN` `Mullvad` … `Tor exit` `Tor entry` `SOCKS proxy` `iCloud Private Relay` (14) |
 | `c2_family` | `cobalt_strike` `sliver` `remcos` … (36) |
 | `offensive_agent` | `ARTEX` `CyberStrikeAI` `PentAGI` … (35) |
 | `tags` | `scanner` `c2` `crawler` `anonymizer` `bogon` `offensive_agent` |
