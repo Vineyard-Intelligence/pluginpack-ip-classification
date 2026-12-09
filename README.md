@@ -15,6 +15,7 @@ their own crawler or VPN ranges.
 | Field | Values |
 |---|---|
 | `ip_scope` | `private`, `loopback`, `cgnat`, `link_local`, `multicast`, `reserved`, `documentation`, `benchmark`, `unallocated` — omitted for ordinary public addresses, which have nothing to report |
+| `isp` | `KT` `SK` `LG U+` — the Korean carrier whose announced space contains the address (ownership, not behaviour) |
 | `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
 | `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
 | `anonymizer` | `NordVPN` `Mullvad` … `Tor exit node` `SOCKS proxy` `iCloud Private Relay` (14) |
