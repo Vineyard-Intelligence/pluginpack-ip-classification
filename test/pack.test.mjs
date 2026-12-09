@@ -64,23 +64,23 @@ const SHARDS = {
 const INDEX = { built_at: OBSERVED, sources: SOURCES, shards: {}, empty_bitmap: "" };
 
 /** ctx.net.fetch stand-in serving index.json and the shards above. */
-function makeNet({ fail = [], calls } = {}) {
+function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS } = {}) {
   return async (url) => {
     calls?.push(url);
     if (fail.some((f) => url.includes(f))) return { ok: false, status: 500, text: async () => "", json: async () => ({}) };
     if (url.endsWith("/index.json")) {
-      return { ok: true, status: 200, text: async () => JSON.stringify(INDEX), json: async () => INDEX };
+      return { ok: true, status: 200, text: async () => JSON.stringify(index), json: async () => index };
     }
     const name = url.match(/shards\/(\d{3})\.json(?:\?|$)/)?.[1];
-    if (name && SHARDS[name]) {
-      const body = SHARDS[name];
+    if (name && shards[name]) {
+      const body = shards[name];
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     }
     return { ok: false, status: 404, text: async () => "", json: async () => ({}) };
   };
 }
 
-function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, calls } = {}) {
+function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, calls, index, shards } = {}) {
   const createdNodes = [];
   const progress = [];
   const createdEdges = [];
@@ -117,7 +117,7 @@ function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, 
     progress: { set(p) { progress.push(p); } },
     signal: new AbortController().signal,
     graph: Object.keys(graph).length ? graph : undefined,
-    net: net === false ? undefined : { fetch: net ?? makeNet({ fail, calls }) },
+    net: net === false ? undefined : { fetch: net ?? makeNet({ fail, calls, index, shards }) },
     mock: { createdNodes, createdEdges, updates, progress },
   };
 }
@@ -321,6 +321,39 @@ test("selection: the agent Viper and the C2 Viper name the same Tool node", asyn
   assert.equal(patched(ctx).exposed_agent, "Viper");
   assert.equal(patched(ctx).c2_family, "viper");
   assert.deepEqual(patched(ctx).tags, ["c2", "exposed_agent"]);
+});
+
+test("an index category this version does not know is reported, not ignored", async () => {
+  // The data side adds buckets without asking the client. A tag in a known bucket needs nothing
+  // here; a new bucket needs a version that knows its field, and until then the analyst must not be
+  // told "no list names it" about an address a list does name.
+  const index = {
+    ...INDEX,
+    sources: { ...SOURCES, mystery: { source: "https://example.test/mystery.txt", bucket: "mystery" } },
+  };
+  const shards = {
+    ...SHARDS,
+    "005": { ...SHARDS["005"], "5.9.9.4": [["mystery", null, null, null, 1792800000, 1794960000]] },
+  };
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.4")], index, shards });
+  const res = await plugin.run(ctx);
+  assert.equal(ctx.mock.updates.get("a"), undefined, "an unknown bucket must not write a guess");
+  assert.equal(ctx.mock.createdNodes.length, 0);
+  assert.match(res.summary, /only in mystery/);
+  assert.match(res.summary, /does not classify/);
+  assert.match(res.summary, /update the pack/);
+});
+
+test("an unknown bucket is reported even when the address also matches a known one", async () => {
+  const index = {
+    ...INDEX,
+    sources: { ...SOURCES, mystery: { source: "https://example.test/mystery.txt", bucket: "mystery" } },
+  };
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "2.59.22.234")], index });
+  const res = await plugin.run(ctx);
+  assert.equal(patched(ctx).scanner, "shodan", "the known bucket is still written");
+  assert.match(res.summary, /mystery/);
+  assert.match(res.summary, /update the pack/);
 });
 
 test("selection: crawler and anonymizer land in their own fields", async () => {
