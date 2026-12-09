@@ -20,6 +20,11 @@ const SOURCES = {
   googlebot: { source: "https://example.test/googlebot.json", bucket: "bots" },
   nordvpn_entry: { source: "https://example.test/servers", bucket: "anonymizer" },
   unallocated_bogon: { source: "https://example.test/fullbogons.txt", bucket: "bogon" },
+  // The exposure tags carry the tracker's display name; one has none, to test the fallback.
+  oa_artex: { source: "https://example.test/agents/artex", bucket: "exposure", name: "ARTEX" },
+  oa_nameless: { source: "https://example.test/agents/nameless", bucket: "exposure" },
+  oa_viper: { source: "https://example.test/agents/viper", bucket: "exposure", name: "Viper" },
+  viper: { source: "https://example.test/Viper%20C2%20IPs.txt", bucket: "c2" },
 };
 
 const OBSERVED = 1792800000;
@@ -45,6 +50,14 @@ const SHARDS = {
   },
   "223": {
     "223.0.0.0/8": [["unallocated_bogon", null, null, OBSERVED, null, OBSERVED]],
+  },
+  "005": {
+    "5.9.9.1": [["oa_artex", null, null, null, 1792800000, 1794960000]],
+    "5.9.9.2": [["oa_nameless", null, null, null, 1792800000, 1794960000]],
+    "5.9.9.3": [
+      ["viper", "aaaa1111", "bbbb2222", null, 1792800000, 1794960000],
+      ["oa_viper", null, null, null, 1792800000, 1794960000],
+    ],
   },
 };
 
@@ -266,6 +279,48 @@ test("selection: a RAT family becomes a Malware node, not a Tool", async () => {
   assert.equal(malware.data.name, "Remcos");
   assert.equal(malware.data.is_family, true);
   assert.equal(ctx.mock.createdNodes.some((n) => n.type === "threat.tool"), false);
+});
+
+test("selection: an exposed agent console links a Tool node, named as the tracker names it", async () => {
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.1")] });
+  const res = await plugin.run(ctx);
+  const tool = ctx.mock.createdNodes.find((n) => n.type === "threat.tool");
+  // The tag is oa_artex; the node is ARTEX. `tool_type` is left out: the typepack's enum has no
+  // value for an autonomous agent console, and inventing "recon" would be a claim, not a fact.
+  assert.equal(tool.data.name, "ARTEX");
+  assert.equal(tool.data.tool_type, undefined);
+  assert.equal(ctx.mock.createdEdges.length, 1);
+  assert.equal(ctx.mock.createdEdges[0].label, "runs");
+  assert.equal(patched(ctx).exposed_agent, "ARTEX");
+  assert.equal(patched(ctx).exposed_agent_source, SOURCES.oa_artex.source);
+  assert.equal(patched(ctx).exposed_agent_first_seen, "2026-10-24T00:00:00.000Z");
+  assert.equal(patched(ctx).exposed_agent_last_seen, "2026-11-18T00:00:00.000Z");
+  assert.deepEqual(patched(ctx).tags, ["exposed_agent"]);
+  // An agent console is not a C2: nothing on the node or the edges may say it is.
+  assert.equal(patched(ctx).c2_family, undefined);
+  assert.equal(patched(ctx).c2_source, undefined);
+  assert.match(res.summary, /exposed_agent=ARTEX/);
+});
+
+test("selection: an exposure tag with no name in the index falls back to its slug", async () => {
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.2")] });
+  await plugin.run(ctx);
+  const tool = ctx.mock.createdNodes.find((n) => n.type === "threat.tool");
+  assert.equal(tool.data.name, "nameless");
+  assert.equal(patched(ctx).exposed_agent, "nameless");
+});
+
+test("selection: the agent Viper and the C2 Viper name the same Tool node", async () => {
+  // Same product (FunnyWolf/Viper), two lists. Both writes carry name "Viper", so the bridge merges
+  // them into one node instead of leaving two tools with the same name.
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "5.9.9.3")] });
+  await plugin.run(ctx);
+  const tools = ctx.mock.createdNodes.filter((n) => n.type === "threat.tool");
+  assert.deepEqual(tools.map((t) => t.data.name), ["Viper", "Viper"]);
+  assert.deepEqual(ctx.mock.createdEdges.map((e) => e.label).sort(), ["runs", "used as C2"]);
+  assert.equal(patched(ctx).exposed_agent, "Viper");
+  assert.equal(patched(ctx).c2_family, "viper");
+  assert.deepEqual(patched(ctx).tags, ["c2", "exposed_agent"]);
 });
 
 test("selection: crawler and anonymizer land in their own fields", async () => {

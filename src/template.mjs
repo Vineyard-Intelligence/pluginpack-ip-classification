@@ -294,6 +294,30 @@ async function attributeC2(ctx, node, names, url, windows) {
   return { count: names.length, names };
 }
 
+/** "oa_artex" → "ARTEX": the tracker's own name from index.json, else the slug. */
+const agentName = (state, tag) => state.index?.sources?.[tag]?.name ?? tag.replace(/^oa_/, "");
+
+/**
+ * Exposed agent consoles on this IP: one Tool node per agent, linked "runs". The days stay on the
+ * IP (`exposed_agent_first_seen`/`last_seen`); a Tool node is shared by every address that ran it,
+ * so writing one address's window onto it would make whichever ran last the truth.
+ */
+async function attributeAgents(ctx, node, tags, state, url) {
+  if (!tags.length) return { count: 0, names: [] };
+  const names = tags.map((tag) => agentName(state, tag));
+  for (const name of names) {
+    const tool = await ctx.graph.createNode({
+      type: "threat.tool",
+      data: {
+        name,
+        description: "Exposed offensive AI agent console. Tracked by offensive.agency, data by ONYPHE.",
+      },
+    });
+    await ctx.graph.createEdge({ from: node.id, to: tool.id, label: "runs", data: { source: url } });
+  }
+  return { count: names.length, names };
+}
+
 /** Every attribution this pack knows, applied to one IP Address node. */
 async function attributeIp(ctx, node, ip) {
   const state = await loadState(ctx);
@@ -405,6 +429,14 @@ async function attributeIp(ctx, node, ip) {
     tags.push("c2");
     writeWindow("c2", span("c2"));
   }
+  if (buckets.get("exposure")) {
+    // The tag is `oa_artex`, the title is ARTEX: index.json carries the tracker's own name so this
+    // pack does not keep a copy of a list that grows. Without one, the slug is still readable.
+    patch.exposed_agent = (buckets.get("exposure") ?? []).map((tag) => agentName(state, tag)).join(", ");
+    patch.exposed_agent_source = feeds("exposure");
+    writeWindow("exposed_agent", span("exposure"));
+    tags.push("exposed_agent");
+  }
   if (patch.ip_scope) tags.push("bogon");
   if (tags.length) patch.tags = tags;
 
@@ -426,23 +458,29 @@ async function attributeIp(ctx, node, ip) {
   const c2 = await attributeC2(ctx, node, c2Names, feeds("c2"), c2Windows);
   if (c2.count) patch.c2_family = c2.names.join(", ");
 
+  const agents = await attributeAgents(ctx, node, buckets.get("exposure") ?? [], state, feeds("exposure"));
+
   // `wrote` is set only where the update actually happened: the early return above leaves the node
   // alone, and the summary counts what changed, not what was looked at.
-  return { patch, wrote: true, ...c2 };
+  return { patch, wrote: true, ...c2, agents };
 }
 
 /** One line per address, for the task summary. */
 function describe(address, result) {
-  const { patch, ...c2 } = result;
+  const { patch, agents, ...c2 } = result;
   const parts = [
     patch.ip_scope && `scope=${patch.ip_scope}`,
     patch.scanner && `scanner=${patch.scanner}`,
     patch.crawler && `crawler=${patch.crawler}`,
     patch.anonymizer && `anonymizer=${patch.anonymizer}`,
+    patch.exposed_agent && `exposed_agent=${patch.exposed_agent}`,
   ].filter(Boolean);
   const suffix = c2.count ? ` · c2=${c2.names.join(", ")} (${c2.count} node(s) linked)` : "";
-  if (!parts.length && !c2.count) return `${address}: public, no list names it`;
-  return `${address}: ${parts.join(" · ")}${suffix}`;
+  const agentSuffix = agents?.count
+    ? ` · agent=${agents.names.join(", ")} (${agents.count} tool node(s) linked)`
+    : "";
+  if (!parts.length && !c2.count && !agents?.count) return `${address}: public, no list names it`;
+  return `${address}: ${parts.join(" · ")}${suffix}${agentSuffix}`;
 }
 
 function liveNote(state) {
@@ -461,9 +499,9 @@ const lookupPlugin = definePlugin({
     identifier: "run.vineyard.plugins.ip_classification",
     content_type: "vineyard:plugin",
     name: "IP Classification",
-    version: "1.2.0",
+    version: "1.3.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), or non-routable space. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), exposed offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), or non-routable space. Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -509,6 +547,7 @@ const lookupPlugin = definePlugin({
     let attributed = 0;
     let untouched = 0;
     let families = 0;
+    let consoles = 0;
     const skipped = [];
     let single = null;
 
@@ -529,6 +568,7 @@ const lookupPlugin = definePlugin({
       if (result.wrote) attributed++;
       else untouched++;
       families += result.count;
+      consoles += result.agents?.count ?? 0;
       single = describe(nodeIp(node), result);
       ctx.progress?.set?.({
         percent: Math.round(((attributed + skipped.length) / selection.length) * 100),
@@ -544,8 +584,10 @@ const lookupPlugin = definePlugin({
     const head =
       selection.length === 1 && single ? single : `${attributed}/${selection.length} IP(s) attributed`;
     return {
-      summary: `${head}${attributed > 1 && families ? ` · ${families} C2 match(es)` : ""}${note}${liveNote(state)}`,
-      counts: { attributed, c2_families: families },
+      summary:
+        `${head}${attributed > 1 && families ? ` · ${families} C2 match(es)` : ""}` +
+        `${attributed > 1 && consoles ? ` · ${consoles} exposed agent(s)` : ""}${note}${liveNote(state)}`,
+      counts: { attributed, c2_families: families, exposed_agents: consoles },
     };
   },
 });
@@ -555,7 +597,7 @@ const lookupPlugin = definePlugin({
 const PACK_PAGE = [
   "For the first question about an IPv4 address in a log or a graph: why it is there. Each match is written on the IP with the list that named it (`*_source`) and when that list first and last named the address (`*_first_seen`, `*_last_seen`).",
   "",
-  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges and Team Cymru's bogon list.",
+  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), the exposed consoles of offensive AI agents (ARTEX, CyberStrikeAI, PentAGI and others, from offensive.agency), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges and Team Cymru's bogon list.",
   "",
   "**Who sees it:** only GitHub, which serves the address data. A run reads one shard per distinct first octet (/8), so GitHub learns which /8 blocks were looked up, not the addresses. The addresses themselves and the list publishers are never contacted.",
   "",
@@ -563,8 +605,9 @@ const PACK_PAGE = [
   "- A value records that a published list named the address during the dates given; check the claim against the list in `*_source`.",
   "- VPN values end in `_entry`: providers publish their connection endpoints, not their egress addresses. For every anonymizer value, the address is not the person.",
   "- A public address no list names is left untouched: absence from these lists, not a verdict.",
+  "- An exposed agent console is a fingerprint on an address scanned about once a week, not a live check: `exposed_agent_last_seen` is the last day it was seen there. The Tool node it links to is the agent, not the operator.",
   "",
-  "**Data and licences:** ip-observation-history (https://github.com/Vineyard-Intelligence/ip-observation-history), which collects OpenFilters internet-scanners, HL-SOC C2-Tracker, FireHOL, Team Cymru and vendors' own crawler and VPN ranges; its README lists every source.",
+  "**Data and licences:** ip-observation-history (https://github.com/Vineyard-Intelligence/ip-observation-history), which collects OpenFilters internet-scanners, HL-SOC C2-Tracker, FireHOL, Team Cymru and vendors' own crawler and VPN ranges, and imports the exposed-agent history from offensive.agency, data by ONYPHE under CC BY 4.0; its README lists every source.",
   "",
   "**Source:** https://github.com/Vineyard-Intelligence/pluginpack-ip-classification (Apache-2.0)",
 ].join("\n");
@@ -573,9 +616,9 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "1.3.2",
+  version: "1.4.0",
   summary:
-    "Classifies IP addresses as scanners, C2 and malware families, crawlers, anonymizers and non-routable space.",
+    "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,
   author: { name: "VINEYARD", url: "https://github.com/Vineyard-Intelligence" },
   license: "Apache-2.0",
