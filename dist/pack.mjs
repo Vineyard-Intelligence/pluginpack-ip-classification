@@ -638,7 +638,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.0.0",
+  version: "2.0.1",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,

@@ -19,23 +19,23 @@ their own crawler or VPN ranges.
 | `crawler` | `googlebot` `bingbot` `applebot` `gptbot` `claudebot` … |
 | `anonymizer` | `nordvpn_entry` `mullvad_entry` … `tor_exit_node` `socks_proxy` `icloud_private_relay` |
 | `c2_family` | `cobalt_strike` `sliver` `remcos` … (36) |
-| `tags` | `scanner` `c2` `crawler` `anonymizer` `bogon` |
-| `scanner_source`, `crawler_source`, `anonymizer_source`, `c2_source` | the feed each value came from, pinned to the commit it was read at |
-| `scanner_` / `crawler_` / `anonymizer_` / `c2_` + `first_seen`, `last_seen` | when the feed first and last listed the address (ISO 8601) |
+| `offensive_agent` | `ARTEX` `CyberStrikeAI` `PentAGI` … (35) |
+| `tags` | `scanner` `c2` `crawler` `anonymizer` `bogon` `offensive_agent` |
+| `scanner_source`, `crawler_source`, `anonymizer_source`, `c2_source`, `offensive_agent_source` | the feed each value came from, pinned to the commit it was read at |
+| `scanner_` / `crawler_` / `anonymizer_` / `c2_` / `offensive_agent_` + `first_seen`, `last_seen` | when the feed first and last listed the address (ISO 8601) |
 
 Every value is `snake_case`. VPN providers publish their **connection endpoints**, not their egress
 addresses, so those values carry `_entry`. A C2 hit creates a Tool or Malware node and links it with a
-`used as C2` edge.
+`used as C2` edge; an exposed agent console creates a Tool node linked `runs`.
 
 ## Build
 
 ```bash
-npm run update-data   # refresh the source metadata the bundle embeds
 npm run build         # bundle + manifest
-npm run test          # 25 tests
-npm run sources       # refresh the source table in ip-observation-history
+npm run test          # 30 tests
 npm run serve         # dev server on 8787
 ```
 
-The bundle is about 30 KiB — source lists are not embedded, only the C2 family metadata. A run reads
-`index.json` (12 KiB, once) plus one shard per distinct /8 (about 2 KiB). **IPv4 only.**
+The bundle is about 30 KiB — no address data is in this repository at all. `src/dataset.json` is the
+hand-maintained C2 family table. A run reads `index.json` (16 KiB, once) plus one shard per distinct
+/8 (about 2 KiB). **IPv4 only.**

@@ -4,9 +4,9 @@
 //
 //   node build.mjs && git diff --exit-code dist/pack.mjs
 //
-// src/dataset.json is committed, unlike data/, because a bundle that needs the network to rebuild
-// cannot be checked: `generated_at` alone would differ on every run. `npm run update-data` rewrites
-// it; commit the result with the bundle.
+// src/dataset.json is committed and maintained by hand: it is the C2 family table (label, name,
+// kind), not address data. Address lists are not in this repository at all — the observation history
+// collects them; a bundle that needs the network to rebuild cannot be checked.
 //
 // Usage: node build.mjs && node scripts/gen-manifest.mjs
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
