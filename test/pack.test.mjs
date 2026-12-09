@@ -226,14 +226,16 @@ test("scope carries no source field", async () => {
 
 test("selection: a listed address gets its network from the ASN layer", async () => {
   const asn = {
-    "002": { r: [[37421056, 37486591, 4766]], o: { 4766: ["KR", "Korea Telecom"] } },
+    "002": { r: [[37421056, 37486591, 4766]], o: { 4766: ["KR", "Korea Telecom", "isp", "access_provider"] } },
   };
   const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "2.59.22.234")], asn });
   const res = await plugin.run(ctx);
   assert.equal(patched(ctx).scanner, "shodan");
-  assert.equal(patched(ctx).asn, "AS4766");
+  assert.equal(patched(ctx).asn, 4766);
   assert.equal(patched(ctx).as_country, "KR");
   assert.equal(patched(ctx).as_org, "Korea Telecom");
+  assert.equal(patched(ctx).as_category, "isp");
+  assert.equal(patched(ctx).as_role, "access_provider");
   assert.match(res.summary, /scanner=shodan/);
   assert.match(res.summary, /asn=AS4766/);
 });

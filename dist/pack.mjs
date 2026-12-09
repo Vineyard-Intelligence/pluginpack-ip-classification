@@ -207,8 +207,8 @@ async function asnFor(ctx, state, ip) {
   }
   if (hit < 0 || ip > ranges[hit][1]) return null;
   const asn = ranges[hit][2];
-  const [country, org] = layer.o?.[asn] ?? ["", ""];
-  return { asn, country: country || null, org: org || null };
+  const [country, org, category, role] = layer.o?.[asn] ?? [];
+  return { asn, country: country || null, org: org || null, category: category || null, role: role || null };
 }
 
 // One load per run, cached on the ctx.net identity so a second call in the same worker (or the same
@@ -527,9 +527,11 @@ async function attributeIp(ctx, node, ip) {
   // the AS-lookup plugin's job, and the layer carries only the ranges this dataset tracks.
   const asn = scope === "public" ? await asnFor(ctx, state, ip) : null;
   if (asn) {
-    patch.asn = `AS${asn.asn}`;
+    patch.asn = asn.asn;
     if (asn.country) patch.as_country = asn.country;
     if (asn.org) patch.as_org = asn.org;
+    if (asn.category) patch.as_category = asn.category;
+    if (asn.role) patch.as_role = asn.role;
   }
   await ctx.graph.updateNode(node.id, patch);
 
@@ -559,9 +561,13 @@ function describe(address, result) {
   const label = (field) => (field === "c2_family" ? "c2" : field === "ip_scope" ? "scope" : field);
   const linked = { c2_family: c2.count, offensive_agent: agents?.count };
   const parts = Object.entries(patch)
-    .filter(([field]) => !["tags", "organization", "as_country", "as_org"].includes(field))
+    .filter(([field]) => !["tags", "organization", "as_country", "as_org", "as_category", "as_role"].includes(field))
     .filter(([field]) => !/_(source|first_seen|last_seen)$/.test(field))
-    .map(([field, value]) => `${label(field)}=${value}${linked[field] ? ` (${linked[field]} node(s) linked)` : ""}`);
+    .map(([field, value]) => {
+      // The property is the bare AS number; the summary reads better as AS4766.
+      const shown = field === "asn" ? `AS${value}` : value;
+      return `${label(field)}=${shown}${linked[field] ? ` (${linked[field]} node(s) linked)` : ""}`;
+    });
   if (!parts.length) return `${address}: public, no list names it`;
   return `${address}: ${parts.join(" · ")}`;
 }
@@ -585,7 +591,7 @@ const lookupPlugin = definePlugin({
     name: "IP Classification",
     version: "2.0.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, non-routable space, and the origin network (ASN, organization, country) of a listed address. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, non-routable space, and the origin network of a listed address (ASN, organization, country, category, role). Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -710,7 +716,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.4.1",
+  version: "2.5.1",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,

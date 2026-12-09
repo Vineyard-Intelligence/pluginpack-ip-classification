@@ -4,6 +4,9 @@ A Vineyard plugin pack. Answers **why** an address showed up — internet-wide s
 infrastructure, crawler, anonymizer, or space that should never be routed. One plugin, **IP Classification**,
 which runs on the selected IP Address nodes: select one or many and every field below is filled in.
 
+An address no list names is left untouched: identifying that address is the IP → ASN pack's job
+(Team Cymru), and this pack only adds the network of an address it already classified.
+
 Address data is not embedded. The plugin reads one /8 shard per address from
 [ip-observation-history](https://github.com/Vineyard-Intelligence/ip-observation-history), which
 collects the published lists: [OpenFilters/internet-scanners](https://github.com/OpenFilters/internet-scanners),
@@ -17,7 +20,8 @@ their own crawler or VPN ranges.
 | `ip_scope` | `private`, `loopback`, `cgnat`, `link_local`, `multicast`, `reserved`, `documentation`, `benchmark`, `unallocated` — omitted for ordinary public addresses, which have nothing to report |
 | `carrier` | `Mobile Carrier (KT)` `Mobile Carrier (SKT)` `Mobile Carrier (LGU+)` — the Korean carrier whose announced space contains the address (ownership, not behaviour) |
 | `shared_runner` | `GitHub Actions` `GitHub Codespaces` — shared CI space: any workflow runs on one, so the address is not the actor's own |
-| `asn` / `as_org` / `as_country` | the origin network of the address: `AS4766`, `Korea Telecom`, `KR` — written only when a list already names the address |
+| `asn` / `as_org` / `as_country` | the origin network of the address: `4766` (bare number, as the typepack expects), `Korea Telecom`, `KR` — written only when a list already names the address |
+| `as_category` / `as_role` | what kind of network that ASN is: `isp` `hosting` `business` `education_research` `government_admin` / `tier1_transit` `major_transit` `midsize_transit` `access_provider` `content_network` `stub` |
 | `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
 | `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
 | `anonymizer` | `NordVPN` `Mullvad` … `Tor exit` `Tor entry` `SOCKS proxy` `iCloud Private Relay` (14) |
