@@ -514,7 +514,7 @@ const lookupPlugin = definePlugin({
     name: "IP Classification",
     version: "2.0.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, or non-routable space. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, or non-routable space. Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -618,7 +618,7 @@ const lookupPlugin = definePlugin({
 const PACK_PAGE = [
   "For the first question about an IPv4 address in a log or a graph: why it is there. Each match is written on the IP with the list that named it (`*_source`) and when that list first and last named the address (`*_first_seen`, `*_last_seen`).",
   "",
-  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), the exposed consoles of offensive AI agents (ARTEX, CyberStrikeAI, PentAGI and others, from offensive.agency), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges, Team Cymru's bogon list, and the announced space of the three Korean carriers (KT, SK, LG U+).",
+  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), the exposed consoles of offensive AI agents (ARTEX, CyberStrikeAI, PentAGI and others, from offensive.agency), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges, Team Cymru's bogon list, the announced space of the three Korean carriers (KT, SK, LG U+), and GitHub's shared Actions and Codespaces ranges.",
   "",
   "**Who sees it:** only GitHub, which serves the address data. A run reads one shard per distinct first octet (/8), so GitHub learns which /8 blocks were looked up, not the addresses. The addresses themselves and the list publishers are never contacted.",
   "",
@@ -638,7 +638,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.1.0",
+  version: "2.2.0",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,
