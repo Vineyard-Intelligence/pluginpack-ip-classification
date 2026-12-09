@@ -64,7 +64,7 @@ const SHARDS = {
 const INDEX = { built_at: OBSERVED, sources: SOURCES, shards: {}, empty_bitmap: "" };
 
 /** ctx.net.fetch stand-in serving index.json and the shards above. */
-function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS } = {}) {
+function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS, asn = {} } = {}) {
   return async (url) => {
     calls?.push(url);
     if (fail.some((f) => url.includes(f))) return { ok: false, status: 500, text: async () => "", json: async () => ({}) };
@@ -76,11 +76,16 @@ function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS } = {}) {
       const body = shards[name];
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     }
+    const o1 = url.match(/asn\/(\d{3})\.json$/)?.[1];
+    if (o1 && asn[o1]) {
+      const body = asn[o1];
+      return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
+    }
     return { ok: false, status: 404, text: async () => "", json: async () => ({}) };
   };
 }
 
-function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, calls, index, shards } = {}) {
+function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, calls, index, shards, asn } = {}) {
   const createdNodes = [];
   const progress = [];
   const createdEdges = [];
@@ -117,7 +122,7 @@ function makeCtx({ nodes = [], granted = {}, params = {}, selection, net, fail, 
     progress: { set(p) { progress.push(p); } },
     signal: new AbortController().signal,
     graph: Object.keys(graph).length ? graph : undefined,
-    net: net === false ? undefined : { fetch: net ?? makeNet({ fail, calls, index, shards }) },
+    net: net === false ? undefined : { fetch: net ?? makeNet({ fail, calls, index, shards, asn }) },
     mock: { createdNodes, createdEdges, updates, progress },
   };
 }
@@ -214,6 +219,20 @@ test("scope carries no source field", async () => {
   await plugin.run(ctx);
   assert.equal(patched(ctx).ip_scope, "unallocated");
   assert.equal("ip_scope_source" in patched(ctx), false);
+});
+
+test("selection: the ASN layer gives an address its network, even when no list names it", async () => {
+  const asn = {
+    "008": { b: OBSERVED, r: [[134744064, 134744319, 15169]], o: { 15169: ["US", "Google LLC"] } },
+  };
+  const ctx = makeCtx({ granted: allGraph, nodes: [ipNode("a", "8.8.8.8")], asn });
+  const res = await plugin.run(ctx);
+  assert.equal(patched(ctx).asn, "AS15169");
+  assert.equal(patched(ctx).as_country, "US");
+  assert.equal(patched(ctx).as_org, "Google LLC");
+  assert.match(res.summary, /asn=AS15169/);
+  // The network is context, not a classification: no list named it.
+  assert.match(res.summary, /1 public and not in any list/);
 });
 
 test("selection: a public address no list names is left untouched", async () => {

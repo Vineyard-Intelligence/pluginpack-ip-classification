@@ -17,6 +17,7 @@ their own crawler or VPN ranges.
 | `ip_scope` | `private`, `loopback`, `cgnat`, `link_local`, `multicast`, `reserved`, `documentation`, `benchmark`, `unallocated` — omitted for ordinary public addresses, which have nothing to report |
 | `carrier` | `Mobile Carrier (KT)` `Mobile Carrier (SKT)` `Mobile Carrier (LGU+)` — the Korean carrier whose announced space contains the address (ownership, not behaviour) |
 | `shared_runner` | `GitHub Actions` `GitHub Codespaces` — shared CI space: any workflow runs on one, so the address is not the actor's own |
+| `asn` / `as_org` / `as_country` | the origin network of the address: `AS4766`, `Korea Telecom`, `KR` — written for every public address, including one no list names |
 | `scanner` | `Shodan` `Censys` `Tenable` `BinaryEdge` … (28) |
 | `crawler` | `Googlebot` `Bingbot` `Applebot` `GPTBot` `ClaudeBot` … |
 | `anonymizer` | `NordVPN` `Mullvad` … `Tor exit node` `SOCKS proxy` `iCloud Private Relay` (14) |

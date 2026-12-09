@@ -29,6 +29,8 @@ const DATASET = {"generated_at":"2026-10-24","c2Families":[{"name":"Cobalt Strik
 // can keep serving bytes from a previous build while the identity variant is already fresh. raw
 // has one variant and a five-minute TTL, which a twice-daily dataset can live with.
 const SHARD_BASE = "https://raw.githubusercontent.com/Vineyard-Intelligence/ip-observation-history/main";
+// The ASN layer is split the same way: one file per /8, read with the shard.
+const ASN_BASE = `${SHARD_BASE}/asn`;
 const SNAPSHOT = DATASET?.generated_at ?? "unknown";
 // c2_family holds the lowercase label; the Tool/Malware node keeps the proper name.
 const FAMILY_BY_LABEL = new Map((DATASET?.c2Families ?? []).map((f) => [f.label ?? f.name, f]));
@@ -165,6 +167,49 @@ function matchInt(index, ip) {
   return hits;
 }
 
+/**
+ * The ASN layer for this address's /8: origin ASN, country and organization. A 404 is an empty
+ * layer (no announced range starts in that /8), not a failed read.
+ */
+async function asnFor(ctx, state, ip) {
+  if (!state.index) return null;
+  const o1 = ip >>> 24;
+  const name = String(o1).padStart(3, "0");
+  if (!state.asn.has(name)) {
+    state.asn.set(
+      name,
+      (async () => {
+        try {
+          const res = await ctx.net.fetch(`${ASN_BASE}/${name}.json`);
+          if (res.status === 404) return null;
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        } catch {
+          state.failed++;
+          return null;
+        }
+      })(),
+    );
+  }
+  const layer = await state.asn.get(name);
+  if (!layer) return null;
+  const ranges = layer.r ?? [];
+  let lo = 0;
+  let hi = ranges.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (ranges[mid][0] <= ip) {
+      hit = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  if (hit < 0 || ip > ranges[hit][1]) return null;
+  const asn = ranges[hit][2];
+  const [country, org] = layer.o?.[asn] ?? ["", ""];
+  return { asn, country: country || null, org: org || null };
+}
+
 // One load per run, cached on the ctx.net identity so a second call in the same worker (or the same
 // run) does not re-download. A new worker gets a new ctx.net and therefore fresh data.
 const loaded = new WeakMap();
@@ -178,7 +223,7 @@ async function loadState(ctx) {
 }
 
 async function loadStateUncached(ctx) {
-  const state = { index: null, shards: new Map(), fetched: 0, failed: 0 };
+  const state = { index: null, shards: new Map(), asn: new Map(), fetched: 0, failed: 0 };
   if (!ctx.net?.fetch) return state;
   try {
     const res = await ctx.net.fetch(`${SHARD_BASE}/index.json`);
@@ -457,9 +502,19 @@ async function attributeIp(ctx, node, ip) {
   if (patch.ip_scope) tags.push("bogon");
   if (tags.length) patch.tags = tags;
 
+  // Whose network it is, is a fact rather than a list claim: it goes on every public address, even
+  // one no list names. It does not make the address classified — `listed` says whether a list did.
+  const listed = buckets.size > 0 || "ip_scope" in patch;
+  const asn = scope === "public" ? await asnFor(ctx, state, ip) : null;
+  if (asn) {
+    patch.asn = `AS${asn.asn}`;
+    if (asn.country) patch.as_country = asn.country;
+    if (asn.org) patch.as_org = asn.org;
+  }
+
   // Nothing found and nothing to say about the address: leave the node untouched rather than
   // stamping it with an empty verdict.
-  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, generic };
+  if (!Object.keys(patch).length) return { patch: {}, count: 0, wrote: false, generic, listed: false };
   await ctx.graph.updateNode(node.id, patch);
 
   const c2Names = buckets.get("c2") ?? [];
@@ -479,7 +534,7 @@ async function attributeIp(ctx, node, ip) {
 
   // `wrote` is set only where the update actually happened: the early return above leaves the node
   // alone, and the summary counts what changed, not what was looked at.
-  return { patch, wrote: true, ...c2, agents, generic };
+  return { patch, wrote: true, ...c2, agents, generic, listed };
 }
 
 /** One line per address, for the task summary. */
@@ -488,7 +543,7 @@ function describe(address, result) {
   const label = (field) => (field === "c2_family" ? "c2" : field === "ip_scope" ? "scope" : field);
   const linked = { c2_family: c2.count, offensive_agent: agents?.count };
   const parts = Object.entries(patch)
-    .filter(([field]) => field !== "tags" && field !== "organization")
+    .filter(([field]) => !["tags", "organization", "as_country", "as_org"].includes(field))
     .filter(([field]) => !/_(source|first_seen|last_seen)$/.test(field))
     .map(([field, value]) => `${label(field)}=${value}${linked[field] ? ` (${linked[field]} node(s) linked)` : ""}`);
   if (!parts.length) return `${address}: public, no list names it`;
@@ -514,7 +569,7 @@ const lookupPlugin = definePlugin({
     name: "IP Classification",
     version: "2.0.0",
     description:
-      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, or non-routable space. Runs on the selected IP Address nodes. No API key.",
+      "Classifies an IPv4 address by role: internet-wide scanner, C2 or malware family (creating a linked Tool or Malware node), offensive AI agent console (creating a linked Tool node), crawler or AI bot, anonymizer (VPN, Tor exit, iCloud Private Relay), Korean carrier space, shared CI runners, non-routable space, and the origin network (ASN, organization, country) of every public address. Runs on the selected IP Address nodes. No API key.",
     icon: "fingerprint",
     io: {
       // A declared seed type is what tells the run dialog this plugin operates on a selection:
@@ -579,7 +634,7 @@ const lookupPlugin = definePlugin({
         continue;
       }
       const result = await attributeIp(ctx, node, ip);
-      if (result.wrote) attributed++;
+      if (result.listed) attributed++;
       else untouched++;
       families += result.count;
       consoles += result.agents?.count ?? 0;
@@ -618,7 +673,7 @@ const lookupPlugin = definePlugin({
 const PACK_PAGE = [
   "For the first question about an IPv4 address in a log or a graph: why it is there. Each match is written on the IP with the list that named it (`*_source`) and when that list first and last named the address (`*_first_seen`, `*_last_seen`).",
   "",
-  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), the exposed consoles of offensive AI agents (ARTEX, CyberStrikeAI, PentAGI and others, from offensive.agency), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges, Team Cymru's bogon list, the announced space of the three Korean carriers (KT, SK, LG U+), and GitHub's shared Actions and Codespaces ranges.",
+  "**Covers:** 22 scanning services (Shodan, Censys, Tenable and others), 36 C2 frameworks and malware families (Cobalt Strike, Sliver, Remcos and others), the exposed consoles of offensive AI agents (ARTEX, CyberStrikeAI, PentAGI and others, from offensive.agency), crawlers and AI bots (Googlebot, GPTBot, ClaudeBot and others), VPN entry points of eight providers, Tor exits, SOCKS and SSL proxies, iCloud Private Relay, the RFC 6890 special-use ranges, Team Cymru's bogon list, the announced space of the three Korean carriers (KT, SK, LG U+), GitHub's shared Actions and Codespaces ranges, and the ASN layer from iptoasn (PDDL 1.0).",
   "",
   "**Who sees it:** only GitHub, which serves the address data. A run reads one shard per distinct first octet (/8), so GitHub learns which /8 blocks were looked up, not the addresses. The addresses themselves and the list publishers are never contacted.",
   "",
@@ -626,6 +681,7 @@ const PACK_PAGE = [
   "- A value records that a published list named the address during the dates given; check the claim against the list in `*_source`.",
   "- VPN values end in `_entry`: providers publish their connection endpoints, not their egress addresses. For every anonymizer value, the address is not the person.",
   "- A public address no list names is left untouched: absence from these lists, not a verdict.",
+  "- `asn`/`as_org`/`as_country` say whose network the address is in. That is context, not a verdict: a residential ASN is not a person and a hosting ASN is not an attacker.",
   "- An exposed agent console is a fingerprint on an address scanned about once a week, not a live check: `offensive_agent_last_seen` is the last day it was seen there. The Tool node it links to is the agent, not the operator.",
   "**Categories:** the data says which bucket a tag belongs to. A bucket this pack has no special handling for is still stored — a field of that name, its `_source`, its `_first_seen`/`_last_seen` and the category tag — so a category added to the data arrives without a release here. A row in this pack's table is only needed to do more than store it: a linked Tool node, a scope.",
   "",
@@ -638,7 +694,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.2.2",
+  version: "2.3.0",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,
