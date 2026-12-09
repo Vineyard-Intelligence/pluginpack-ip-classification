@@ -68,6 +68,9 @@ function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS, asn = {} } 
   return async (url) => {
     calls?.push(url);
     if (fail.some((f) => url.includes(f))) return { ok: false, status: 500, text: async () => "", json: async () => ({}) };
+    if (url.endsWith("/asn/index.json")) {
+      return { ok: false, status: 404, text: async () => "", json: async () => ({}) };
+    }
     if (url.endsWith("/index.json")) {
       return { ok: true, status: 200, text: async () => JSON.stringify(index), json: async () => index };
     }
@@ -76,7 +79,7 @@ function makeNet({ fail = [], calls, index = INDEX, shards = SHARDS, asn = {} } 
       const body = shards[name];
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     }
-    const o1 = url.match(/asn\/(\d{3})\.json$/)?.[1];
+    const o1 = url.match(/asn\/(\d{3})\.json(?:\?|$)/)?.[1];
     if (o1 && asn[o1]) {
       const body = asn[o1];
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
@@ -443,8 +446,10 @@ test("caching: a 3-IP selection reads index.json once and one shard per /8", asy
   const nodes = [ipNode("a", "2.59.22.234"), ipNode("b", "2.56.190.2"), ipNode("c", "34.22.85.9")];
   const ctx = makeCtx({ granted: allGraph, nodes, calls });
   await plugin.run(ctx);
-  assert.equal(calls.filter((u) => u.endsWith("/index.json")).length, 1);
+  assert.equal(calls.filter((u) => u.endsWith("/main/index.json")).length, 1);
   assert.equal(calls.filter((u) => u.includes("/shards/")).length, 2, "002 is shared by two addresses");
+  assert.equal(calls.filter((u) => u.endsWith("/asn/index.json")).length, 1);
+  assert.equal(calls.filter((u) => u.includes("/asn/") && !u.endsWith("/asn/index.json")).length, 2);
 });
 
 test("selection: attributes existing nodes without creating an IP node", async () => {

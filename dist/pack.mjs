@@ -180,7 +180,8 @@ async function asnFor(ctx, state, ip) {
       name,
       (async () => {
         try {
-          const res = await ctx.net.fetch(`${ASN_BASE}/${name}.json`);
+          const version = await asnVersion(ctx, state);
+          const res = await ctx.net.fetch(`${ASN_BASE}/${name}.json${version ? `?v=${version}` : ""}`);
           if (res.status === 404) return null;
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return await res.json();
@@ -223,7 +224,7 @@ async function loadState(ctx) {
 }
 
 async function loadStateUncached(ctx) {
-  const state = { index: null, shards: new Map(), asn: new Map(), fetched: 0, failed: 0 };
+  const state = { index: null, shards: new Map(), asn: new Map(), asnBuiltAt: undefined, fetched: 0, failed: 0 };
   if (!ctx.net?.fetch) return state;
   try {
     const res = await ctx.net.fetch(`${SHARD_BASE}/index.json`);
@@ -233,6 +234,22 @@ async function loadStateUncached(ctx) {
     state.index = null;
   }
   return state;
+}
+
+/**
+ * The ASN layer's build id, fetched the first time an address needs it. It goes into the /8 URL for
+ * the same reason a shard carries `?v=`: without it a client could keep an older file for the five
+ * minutes raw caches a path.
+ */
+async function asnVersion(ctx, state) {
+  if (state.asnBuiltAt !== undefined) return state.asnBuiltAt;
+  try {
+    const res = await ctx.net.fetch(`${ASN_BASE}/index.json`);
+    state.asnBuiltAt = res.ok ? ((await res.json()).built_at ?? null) : null;
+  } catch {
+    state.asnBuiltAt = null;
+  }
+  return state.asnBuiltAt;
 }
 
 /** "146.70.163.90" or "104.28.28.0/26" → [start, end]. */
@@ -694,7 +711,7 @@ export default definePluginPack({
   identifier: "run.vineyard.pluginpacks.ip_classification",
   content_type: "vineyard:pluginpack",
   name: "IP Classification (under test)",
-  version: "2.3.0",
+  version: "2.3.1",
   summary:
     "Classifies IP addresses as scanners, C2 and malware families, exposed offensive AI agent consoles, crawlers, anonymizers and non-routable space.",
   description: PACK_PAGE,
